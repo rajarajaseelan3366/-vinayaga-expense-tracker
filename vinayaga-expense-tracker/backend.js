@@ -41,6 +41,8 @@ window.VCDB = (() => {
         id: p.id,
         amount: Number(p.amount) || 0,
         date: p.date,
+        paidTo: p.paid_to || "",
+        paymentMethod: p.payment_method || "",
       })),
       expenses: (row.et_expenses || []).map((e) => ({
         id: e.id,
@@ -98,19 +100,52 @@ window.VCDB = (() => {
   async function insertPayment(projectId, pay) {
     const { data, error } = await client()
       .from("et_payments")
-      .insert({ project_id: projectId, amount: pay.amount, date: toIso(pay.date) })
+      .insert({
+        project_id: projectId,
+        amount: pay.amount,
+        date: toIso(pay.date),
+        paid_to: pay.paidTo || null,
+        payment_method: pay.paymentMethod || null,
+      })
       .select()
       .single();
     check(error);
-    return { id: data.id, amount: Number(data.amount) || 0, date: data.date };
+    return {
+      id: data.id,
+      amount: Number(data.amount) || 0,
+      date: data.date,
+      paidTo: data.paid_to || "",
+      paymentMethod: data.payment_method || "",
+    };
   }
 
   async function updatePayment(id, pay) {
     const { error } = await client()
       .from("et_payments")
-      .update({ amount: pay.amount, date: toIso(pay.date) })
+      .update({
+        amount: pay.amount,
+        date: toIso(pay.date),
+        paid_to: pay.paidTo || null,
+        payment_method: pay.paymentMethod || null,
+      })
       .eq("id", id);
     check(error);
+  }
+
+  /* ---------- Payees ---------- */
+  async function loadPayees() {
+    const { data, error } = await client()
+      .from("et_payees")
+      .select("name")
+      .order("name", { ascending: true });
+    check(error);
+    return (data || []).map((r) => r.name);
+  }
+
+  async function addPayee(name) {
+    const { error } = await client().from("et_payees").insert({ name });
+    // 23505 = already exists, fine
+    if (error && error.code !== "23505") check(error);
   }
 
   async function deletePayment(id) {
@@ -195,6 +230,8 @@ window.VCDB = (() => {
     insertPayment,
     updatePayment,
     deletePayment,
+    loadPayees,
+    addPayee,
     insertExpense,
     updateExpense,
     deleteExpense,

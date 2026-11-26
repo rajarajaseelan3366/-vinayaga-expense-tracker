@@ -36,6 +36,9 @@ const CATEGORY_LABELS = {
 
 /* ---------- State ---------- */
 let projects = [];
+let payees = [];
+const PAYMENT_METHODS = ["Cash", "Bank Transfer", "Cheque", "UPI"];
+const NEW_PAYEE = "__new__";
 let currentProjectId = null;
 let categoryChart = null;
 let activeModal = null; // { mode, type, id }
@@ -294,6 +297,8 @@ function getAllTransactions() {
         date: pay.date,
         projectId: p.id,
         projectName: p.name,
+        paidTo: pay.paidTo,
+        paymentMethod: pay.paymentMethod,
       });
     }
     for (const ex of p.expenses) {
@@ -398,6 +403,23 @@ function showTransactionDetail(t) {
     </div>
   `;
 
+  if (isIncome) {
+    rows += `
+      <div class="detail-row">
+        <span class="detail-label">Paid To</span>
+        <span class="detail-value">${
+          t.paidTo ? esc(t.paidTo) : '<span class="muted">—</span>'
+        }</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Payment Method</span>
+        <span class="detail-value">${
+          t.paymentMethod ? esc(t.paymentMethod) : '<span class="muted">—</span>'
+        }</span>
+      </div>
+    `;
+  }
+
   if (!isIncome) {
     rows += `
       <div class="detail-row">
@@ -490,7 +512,19 @@ function renderPayments(project) {
             <span class="list-item-amount" style="color:var(--emerald)">${formatCurrency(
               pay.amount
             )}</span>
+            ${
+              pay.paymentMethod
+                ? `<span class="pay-method-badge">${esc(pay.paymentMethod)}</span>`
+                : ""
+            }
           </div>
+          ${
+            pay.paidTo
+              ? `<div class="list-item-bottom pay-to-line">Paid to: <strong>${esc(
+                  pay.paidTo
+                )}</strong></div>`
+              : ""
+          }
           <div class="list-item-bottom">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
             ${formatDate(pay.date)}
@@ -596,6 +630,7 @@ function openModal({ title, fields, values, onSave }) {
       let control = "";
       if (f.type === "select") {
         control = `<select name="${f.name}" ${f.required ? "required" : ""}>
+          ${f.placeholder ? `<option value="" ${val ? "" : "selected"} disabled>${esc(f.placeholder)}</option>` : ""}
           ${f.options
             .map(
               (o) =>
@@ -604,7 +639,9 @@ function openModal({ title, fields, values, onSave }) {
                 }>${esc(o)}</option>`
             )
             .join("")}
-        </select>`;
+          ${f.allowNew ? `<option value="${NEW_PAYEE}">+ Add new name</option>` : ""}
+        </select>
+        ${f.allowNew ? `<input type="text" name="${f.name}_new" class="new-payee-input hidden" placeholder="Type new name" />` : ""}`;
       } else if (f.type === "textarea") {
         control = `<textarea name="${f.name}" ${
           f.required ? "required" : ""
@@ -620,6 +657,17 @@ function openModal({ title, fields, values, onSave }) {
       </div>`;
     })
     .join("");
+
+  form.querySelectorAll("select").forEach((sel) => {
+    const ni = form.querySelector(`input[name="${sel.name}_new"]`);
+    if (!ni) return;
+    sel.addEventListener("change", () => {
+      const isNew = sel.value === NEW_PAYEE;
+      ni.classList.toggle("hidden", !isNew);
+      ni.required = isNew;
+      if (isNew) ni.focus();
+    });
+  });
 
   document.getElementById("modalOverlay").classList.remove("hidden");
   // focus first input
@@ -789,6 +837,20 @@ document.getElementById("deleteProjectBtn").addEventListener("click", () => {
 });
 
 /* ---------- Payment CRUD ---------- */
+async function resolvePayee(data) {
+  let name = data.paidTo;
+  if (name === NEW_PAYEE) {
+    name = (data.paidTo_new || "").trim();
+    if (!name) throw new Error("Enter a name for Paid To");
+    const existing = payees.find((x) => x.toLowerCase() === name.toLowerCase());
+    if (existing) return existing;
+    await VCDB.addPayee(name);
+    payees.push(name);
+    payees.sort((x, y) => x.localeCompare(y));
+  }
+  return name;
+}
+
 document.getElementById("addPaymentBtn").addEventListener("click", () => {
   openModal({
     title: "Add Payment",
@@ -799,6 +861,23 @@ document.getElementById("addPaymentBtn").addEventListener("click", () => {
         type: "number",
         required: true,
         default: 0,
+      },
+      {
+        name: "paidTo",
+        label: "Paid To",
+        type: "select",
+        options: payees,
+        allowNew: true,
+        placeholder: "Select name",
+        required: true,
+      },
+      {
+        name: "paymentMethod",
+        label: "Payment Method",
+        type: "select",
+        options: PAYMENT_METHODS,
+        placeholder: "Select method",
+        required: true,
       },
       {
         name: "date",
@@ -812,9 +891,12 @@ document.getElementById("addPaymentBtn").addEventListener("click", () => {
       const p = projects.find((x) => x.id === currentProjectId);
       if (!p) return;
       try {
+        const paidTo = await resolvePayee(data);
         const payment = await VCDB.insertPayment(currentProjectId, {
           amount: parseFloat(data.amount) || 0,
           date: data.date,
+          paidTo,
+          paymentMethod: data.paymentMethod,
         });
         p.payments.push(payment);
         renderProjectDetail();
@@ -836,19 +918,46 @@ function editPayment(id) {
     fields: [
       { name: "amount", label: "Amount (₹)", type: "number", required: true },
       {
+        name: "paidTo",
+        label: "Paid To",
+        type: "select",
+        options: payees,
+        allowNew: true,
+        placeholder: "Select name",
+        required: true,
+      },
+      {
+        name: "paymentMethod",
+        label: "Payment Method",
+        type: "select",
+        options: PAYMENT_METHODS,
+        placeholder: "Select method",
+        required: true,
+      },
+      {
         name: "date",
         label: "Date & Time",
         type: "datetime-local",
         required: true,
       },
     ],
-    values: { amount: pay.amount, date: toDateTimeLocalValue(pay.date) },
+    values: {
+      amount: pay.amount,
+      date: toDateTimeLocalValue(pay.date),
+      paidTo: pay.paidTo,
+      paymentMethod: pay.paymentMethod,
+    },
     onSave: async (data) => {
       try {
+        const paidTo = await resolvePayee(data);
         await VCDB.updatePayment(pay.id, {
           amount: parseFloat(data.amount) || 0,
           date: data.date,
+          paidTo,
+          paymentMethod: data.paymentMethod,
         });
+        pay.paidTo = paidTo;
+        pay.paymentMethod = data.paymentMethod;
         pay.amount = parseFloat(data.amount) || 0;
         pay.date = new Date(data.date).toISOString();
         renderProjectDetail();
@@ -1040,6 +1149,11 @@ async function startApp() {
   showLoading();
   try {
     projects = await VCDB.loadAll();
+    try {
+      payees = await VCDB.loadPayees();
+    } catch (e) {
+      payees = [];
+    }
   } catch (e) {
     console.error(e);
     toast("Couldn't load data. Check your connection, then refresh.");

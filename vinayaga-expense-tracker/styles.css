@@ -988,3 +988,16 @@ h1, h2, h3 {
 .btn-logout {
   padding: 0.6rem 0.7rem;
 }
+
+/* Payment payee / method */
+.new-payee-input { margin-top: 8px; }
+.new-payee-input.hidden { display: none; }
+.pay-method-badge {
+  margin-left: 8px;
+  padding: 2px 8px;
+  font-size: 0.7rem;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.08);
+  color: var(--text-muted, #9aa4b2);
+}
+.pay-to-line strong { color: inherit; font-weight: 600; }
